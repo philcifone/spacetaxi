@@ -143,6 +143,8 @@ Environment=SPACETAXI_HOST=0.0.0.0
 Environment=SPACETAXI_PORT=3000
 Environment=SPACETAXI_ADMIN_PORT=3001
 Environment=SPACETAXI_PUBLIC_URL=https://spacetaxi.cc
+Environment=SPACETAXI_ACCESS_TEAM=<your-team>
+Environment=SPACETAXI_ACCESS_AUD=<application-aud-tag>
 Environment=RUST_LOG=spacetaxi_server=info
 EnvironmentFile=/etc/spacetaxi.env
 Restart=on-failure
@@ -181,11 +183,26 @@ is not read yet):
 | `SPACETAXI_HOST` | Bind address | 127.0.0.1 |
 | `SPACETAXI_PORT` | Public port: download pages only | 3000 |
 | `SPACETAXI_ADMIN_PORT` | Admin port: uploads. Never expose publicly | 3001 |
-| `SPACETAXI_UPLOAD_TOKEN` | Bearer token required on the admin port | unset (warns) |
+| `SPACETAXI_UPLOAD_TOKEN` | Bearer token accepted on the admin port (CLI) | unset |
+| `SPACETAXI_ACCESS_TEAM` | Zero Trust team name (`<team>.cloudflareaccess.com`) | unset |
+| `SPACETAXI_ACCESS_AUD` | The Access application's Audience (AUD) tag | unset |
 | `SPACETAXI_PUBLIC_URL` | Base URL used in share links | upload server URL |
 | `RUST_LOG` | Log level | info |
 
 Generate a token with `openssl rand -base64 32`.
+
+The admin port lets a request in if it has a valid upload token **or** a
+valid Cloudflare Access login (the signed `Cf-Access-Jwt-Assertion` header,
+checked against your team's public keys). The browser upload page relies on
+the Access login; the CLI can use either. With neither configured, the
+admin port is open and the server logs a warning.
+
+### Upload page
+
+`https://drop.spacetaxi.cc/` (the admin port's `/`) is a web page for
+sending files: pick or drop a file, choose expiry (1h / 24h / 7d),
+one-time, max downloads and an optional password, then copy the link.
+Files are encrypted in the browser, in the same format as the CLI.
 
 ### Two ports, two hostnames
 
@@ -207,6 +224,8 @@ hostnames on one tunnel:
 3. **Before step 2 goes live**, in Zero Trust -> Access -> Applications add a
    self-hosted app for `drop.spacetaxi.cc` with an Allow policy for your
    email. Do NOT put Access on `spacetaxi.cc`; recipients must reach it.
+   Copy the application's **Audience (AUD) tag** into `SPACETAXI_ACCESS_AUD`
+   and your team name into `SPACETAXI_ACCESS_TEAM`, then restart the server.
 4. For the CLI: Access -> Service credentials -> create a service token,
    then add a second policy on the same app with action **Service Auth**
    including that token. Put its ID and secret in `CF_ACCESS_CLIENT_ID` /

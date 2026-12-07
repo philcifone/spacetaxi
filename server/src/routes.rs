@@ -15,6 +15,9 @@ use std::sync::Arc;
 // Include the decrypt.js at compile time
 const DECRYPT_JS: &str = include_str!("../../web/dist/decrypt.js");
 
+// The upload page's script (admin port only)
+const UPLOAD_JS: &str = include_str!("../../web/dist/upload.js");
+
 // The page shell, filled in by render_page
 const PAGE_HTML: &str = include_str!("../assets/page.html");
 
@@ -382,6 +385,53 @@ pub async fn download_page(State(state): State<Arc<AppState>>, Path(id): Path<St
     render_page(StatusCode::OK, &filename, &data, &main)
 }
 
+/// GET / on the admin port - the upload page (drop.spacetaxi.cc)
+///
+/// Only reachable through the admin router, so it sits behind the same
+/// token / Cloudflare Access check as the upload API it calls.
+pub async fn upload_page() -> Response {
+    let main = r#"    <form id="sendForm" class="send">
+      <label class="drop" id="drop">
+        <input type="file" id="file" hidden>
+        <span class="drop-name" id="dropText">Drop a file or tap to choose</span>
+        <span class="meta" id="fileMeta"></span>
+      </label>
+      <div class="row">
+        <span class="row-label" id="expLabel">Expires</span>
+        <div class="seg" role="radiogroup" aria-labelledby="expLabel">
+          <input type="radio" name="exp" id="exp1h" value="3600"><label for="exp1h">1h</label>
+          <input type="radio" name="exp" id="exp24h" value="86400" checked><label for="exp24h">24h</label>
+          <input type="radio" name="exp" id="exp7d" value="604800"><label for="exp7d">7d</label>
+        </div>
+      </div>
+      <div class="row">
+        <label class="row-label" for="onetime">One-time</label>
+        <input type="checkbox" id="onetime" class="switch" role="switch">
+      </div>
+      <div class="row" id="maxRow">
+        <label class="row-label" for="max">Max downloads</label>
+        <input type="number" id="max" min="1" max="1000" inputmode="numeric" placeholder="no limit">
+      </div>
+      <div class="row">
+        <label class="row-label" for="pw">Password</label>
+        <input type="password" id="pw" placeholder="optional" autocomplete="new-password">
+      </div>
+      <button type="submit" id="send" disabled>Send</button>
+    </form>
+    <div class="progress-container" id="progressContainer"><div class="progress" id="progress"></div></div>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+    <p class="error" id="error" role="alert"></p>
+    <div id="result" hidden>
+      <h1>Ready to share</h1>
+      <p class="meta" id="summary"></p>
+      <div class="link" id="link"></div>
+      <button type="button" id="copy">Copy link</button>
+      <button type="button" id="again" class="secondary">Send another</button>
+    </div>
+    <script src="/assets/upload.js"></script>"#;
+    render_page(StatusCode::OK, "Send a file", "", main)
+}
+
 /// Fill the page shell (assets/page.html). `title`, `data` and `main` must
 /// already be HTML-safe.
 fn render_page(status: StatusCode, title: &str, data: &str, main: &str) -> Response {
@@ -512,6 +562,14 @@ pub async fn serve_decrypt_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "application/javascript")],
         DECRYPT_JS,
+    )
+}
+
+/// GET /assets/upload.js (admin port)
+pub async fn serve_upload_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/javascript")],
+        UPLOAD_JS,
     )
 }
 

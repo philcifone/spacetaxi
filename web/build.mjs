@@ -3,12 +3,12 @@ import * as esbuild from 'esbuild';
 const isWatch = process.argv.includes('--watch');
 
 const buildOptions = {
-  entryPoints: ['src/decrypt.ts'],
+  entryPoints: ['src/decrypt.ts', 'src/upload.ts'],
   bundle: true,
   minify: !isWatch,
   sourcemap: isWatch,
   target: ['es2020'],
-  outfile: 'dist/decrypt.js',
+  outdir: 'dist',
   format: 'iife',
 };
 

@@ -18,6 +18,8 @@ services:
       - SPACETAXI_PUBLIC_URL=https://spacetaxi.cc
       # Set in a .env file next to this one (gitignored): SPACETAXI_UPLOAD_TOKEN=...
       - SPACETAXI_UPLOAD_TOKEN=${SPACETAXI_UPLOAD_TOKEN:?set SPACETAXI_UPLOAD_TOKEN in .env}
+      - SPACETAXI_ACCESS_TEAM=${SPACETAXI_ACCESS_TEAM:-}
+      - SPACETAXI_ACCESS_AUD=${SPACETAXI_ACCESS_AUD:-}
     restart: unless-stopped
 
 volumes:

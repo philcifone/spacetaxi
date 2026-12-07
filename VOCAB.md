@@ -52,3 +52,8 @@ Terms used in this project, what they mean here, and where they live.
 | **CSP (Content-Security-Policy)** | A response header telling the browser what the page may load and run. Ours: scripts from this server only, no inline scripts, no framing. |
 | **Page shell** | `server/assets/page.html`: the shared frame (top bar, fonts, colors) every page is rendered into. |
 | **Name tab** | The dark tab hanging from the top-left of the bar with "spacetaxi" in it (family top-bar pattern). |
+| **JWT (JSON Web Token)** | A signed, expiring token. Cloudflare Access issues one per login; the server checks the signature so it can't be forged. |
+| **AUD tag (audience)** | The ID of one Access application. A JWT for a different app is rejected. |
+| **JWKS / certs endpoint** | Where Cloudflare publishes the public keys that sign Access JWTs (`<team>.cloudflareaccess.com/cdn-cgi/access/certs`). |
+| **Upload page** | The `drop.spacetaxi.cc` web page (`web/src/upload.ts`); the browser twin of the CLI. |
+| **Segmented control** | The joined 1h / 24h / 7d buttons: one choice from a few. |

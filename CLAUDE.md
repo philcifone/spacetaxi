@@ -13,15 +13,18 @@ spacetaxi/
 │       └── chunked.rs   # Chunked upload (>50MB, 10MB chunks)
 ├── server/           # Rust server (Axum)
 │   ├── src/
-│   │   ├── main.rs      # Router, config from env, expiry sweeper
+│   │   ├── main.rs      # Routers, config from env, expiry sweeper, admin auth
+│   │   ├── access.rs    # Cloudflare Access JWT verification
 │   │   ├── routes.rs    # All handlers; download page HTML is inline here
 │   │   ├── chunked.rs   # In-memory chunked-upload sessions
 │   │   ├── storage.rs   # Blob + chunk files on disk
 │   │   └── db.rs        # SQLite (sqlx), schema created at startup
 │   ├── assets/       # page.html shell + fonts/ (Young Serif, Courier Prime), embedded
 │   └── build.rs      # Builds web/dist/decrypt.js if it is missing
-├── web/              # Browser decryption script (bundled into the server)
-│   ├── src/decrypt.ts
+├── web/              # Browser scripts (bundled into the server)
+│   ├── src/common.ts    # Crypto helpers shared by both pages (match shared/crypto.rs)
+│   ├── src/decrypt.ts   # Download page (public port)
+│   ├── src/upload.ts    # Upload page at drop.spacetaxi.cc (admin port)
 │   └── build.mjs     # esbuild script
 ├── shared/           # Crypto + wire types shared by CLI and server
 │   └── src/{lib,crypto,types}.rs
@@ -102,7 +105,8 @@ docker compose up -d
 - `SPACETAXI_HOST`: Server bind address (default: 127.0.0.1)
 - `SPACETAXI_PORT`: Public port, download pages only (default: 3000)
 - `SPACETAXI_ADMIN_PORT`: Admin port, uploads; tunnel + Access only (default: 3001)
-- `SPACETAXI_UPLOAD_TOKEN`: Bearer token required on the admin port
+- `SPACETAXI_UPLOAD_TOKEN`: Bearer token accepted on the admin port
+- `SPACETAXI_ACCESS_TEAM` / `SPACETAXI_ACCESS_AUD`: verify Cloudflare Access JWTs (`server/src/access.rs`); the browser upload page depends on this
 - `SPACETAXI_PUBLIC_URL`: Base URL for share links (https://spacetaxi.cc)
 - CLI: `SPACETAXI_SERVER`, `SPACETAXI_TOKEN`, `CF_ACCESS_CLIENT_ID/SECRET`
 

@@ -2,7 +2,10 @@
 // Uses @noble/ciphers for XChaCha20-Poly1305 and hash-wasm for Argon2id
 
 import { xchacha20poly1305 } from '@noble/ciphers/chacha';
-import { argon2id } from 'hash-wasm';
+import {
+  NONCE_SIZE, TAG_SIZE, CHUNK_SIZE,
+  base64UrlDecode, deriveKeyFromPassword, deriveChunkNonce,
+} from './common';
 
 // Page values, rendered by the server as data-* attributes on <body>
 // (no inline script, so the page's CSP can forbid inline scripts).
@@ -11,9 +14,6 @@ const FILE_ID = page.fileId ?? '';
 const FILENAME = page.filename ?? 'download';
 const HAS_PASSWORD = page.hasPassword === 'true';
 
-const NONCE_SIZE = 24;
-const TAG_SIZE = 16;
-const CHUNK_SIZE = 10 * 1024 * 1024; // 10MB - must match server
 
 interface UrlFragment {
   key?: string;
@@ -30,17 +30,6 @@ interface FileMeta {
   chunk_count?: number;
 }
 
-function base64UrlDecode(str: string): Uint8Array {
-  // Handle URL-safe base64
-  const base64 = str.replace(/-/g, '+').replace(/_/g, '/');
-  const padding = '='.repeat((4 - (base64.length % 4)) % 4);
-  const binary = atob(base64 + padding);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
 
 function parseFragment(): UrlFragment | null {
   const hash = window.location.hash.slice(1);
@@ -112,34 +101,7 @@ function showDownloadButton(onClick: () => void) {
   btn.style.display = 'block';
 }
 
-async function deriveKeyFromPassword(password: string, salt: Uint8Array): Promise<Uint8Array> {
-  const hash = await argon2id({
-    password: password,
-    salt: salt,
-    iterations: 3,
-    memorySize: 65536, // 64MB
-    parallelism: 4,
-    hashLength: 32,
-    outputType: 'binary',
-  });
-  return hash;
-}
 
-// Generate chunk-specific nonce by XORing chunk index into base nonce
-function deriveChunkNonce(baseNonce: Uint8Array, chunkIndex: number): Uint8Array {
-  const nonce = new Uint8Array(baseNonce);
-  // XOR the chunk index into the last 8 bytes (little-endian)
-  const indexBytes = new Uint8Array(8);
-  let idx = chunkIndex;
-  for (let i = 0; i < 8; i++) {
-    indexBytes[i] = idx & 0xff;
-    idx = Math.floor(idx / 256);
-  }
-  for (let i = 0; i < 8; i++) {
-    nonce[NONCE_SIZE - 8 + i] ^= indexBytes[i];
-  }
-  return nonce;
-}
 
 function decryptSimple(key: Uint8Array, encrypted: Uint8Array): Uint8Array {
 

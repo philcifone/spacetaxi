@@ -196,6 +196,113 @@
     font-size: 0.85rem;
   }
 
+  /* ---- Upload page (drop.): drop zone, option rows, result */
+  .send { text-align: left; }
+  .drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 140px;
+    padding: 20px;
+    margin-bottom: 12px;
+    border: 2px dashed var(--rule);
+    border-radius: 12px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); }
+  .drop.over { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .drop.has-file { border-style: solid; border-color: var(--accent); }
+  .drop-name { font-family: var(--font-heading); font-size: 1.2rem; overflow-wrap: anywhere; }
+  .drop:not(.has-file) .drop-name { font-family: var(--font-mono); font-size: 1rem; color: var(--muted); }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 52px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .row-label { color: var(--ink); }
+  /* Off looks off: dimmed while one-time is on */
+  .row.off { opacity: 0.4; }
+  .row input[type=number], .row input[type=password] {
+    width: 11rem;
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 16px;
+    text-align: right;
+  }
+  .row input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  /* Segmented control: radio buttons styled as joined tabs */
+  .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label { padding: 7px 14px; cursor: pointer; color: var(--muted); }
+  .seg label + input + label { border-left: 1px solid var(--rule); }
+  .seg input:checked + label { background: var(--accent); color: var(--accent-ink); }
+  .seg input:focus-visible + label { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+  /* iOS-style switch on a plain checkbox */
+  .switch {
+    appearance: none;
+    position: relative;
+    width: 46px;
+    height: 28px;
+    flex: none;
+    border-radius: 14px;
+    background: var(--rule);
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .switch::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--paper);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+    transition: transform 0.15s;
+  }
+  .switch:checked { background: var(--accent); }
+  .switch:checked::after { transform: translateX(18px); }
+  .switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  #send { margin-top: 22px; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
+  .busy .drop, .busy .row { pointer-events: none; opacity: 0.6; }
+
+  #result .meta { margin-bottom: 18px; }
+  .link {
+    padding: 12px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--paper);
+    font-size: 0.85rem;
+    text-align: left;
+    word-break: break-all;
+    user-select: all;
+    max-height: 7.5em;
+    overflow-y: auto;
+  }
+  button.secondary {
+    background: transparent;
+    color: var(--ink);
+    border: 1px solid var(--rule);
+    font-size: 1.05rem;
+  }
+
   /* Phones: the narrower name tab with its shorter curve */
   @media (max-width: 39.99rem) {
     .top { --name-w: 128px; --curve: 28px; }
@@ -206,6 +313,8 @@
   }
   @media (max-width: 399px) {
     .top { --name-w: 112px; }
+    .row input[type=number], .row input[type=password] { width: 9rem; }
+    .seg label { padding: 7px 11px; }
     .name { font-size: 0.92rem; }
   }
 </style>

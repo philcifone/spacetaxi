@@ -1,3 +1,4 @@
+mod access;
 mod chunked;
 mod db;
 mod routes;
@@ -21,6 +22,8 @@ pub struct AppState {
     pub storage: storage::Storage,
     pub chunked_uploads: RwLock<std::collections::HashMap<String, chunked::ChunkedUpload>>,
     pub config: Config,
+    /// Set when SPACETAXI_ACCESS_TEAM and SPACETAXI_ACCESS_AUD are
+    pub access: Option<access::AccessVerifier>,
 }
 
 #[derive(Clone)]
@@ -113,6 +116,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         storage,
         chunked_uploads: RwLock::new(std::collections::HashMap::new()),
         config: config.clone(),
+        access: match (
+            std::env::var("SPACETAXI_ACCESS_TEAM")
+                .ok()
+                .filter(|v| !v.is_empty()),
+            std::env::var("SPACETAXI_ACCESS_AUD")
+                .ok()
+                .filter(|v| !v.is_empty()),
+        ) {
+            (Some(team), Some(aud)) => Some(access::AccessVerifier::new(&team, &aud)),
+            _ => None,
+        },
     });
 
     // Start background cleanup task
@@ -126,9 +140,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    if config.upload_token.is_none() {
+    if config.upload_token.is_none() && state.access.is_none() {
         tracing::warn!(
-            "SPACETAXI_UPLOAD_TOKEN is not set: the admin port accepts uploads from anyone who can reach it"
+            "Neither SPACETAXI_UPLOAD_TOKEN nor SPACETAXI_ACCESS_TEAM/AUD is set: \
+             the admin port accepts uploads from anyone who can reach it"
         );
     }
 
@@ -147,6 +162,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Admin router: uploads. Only reachable through the tunnel + Access.
     let admin = Router::new()
+        .route("/", get(routes::upload_page))
+        .route("/assets/upload.js", get(routes::serve_upload_js))
+        .route("/assets/fonts/{name}", get(routes::serve_font))
         .route("/upload", post(routes::upload))
         .route("/upload/init", post(routes::chunked_init))
         .route(
@@ -211,23 +229,42 @@ async fn cleanup_expired(
     Ok(())
 }
 
-/// Middleware for the admin router: when SPACETAXI_UPLOAD_TOKEN is set,
-/// require `Authorization: Bearer <token>`, compared in constant time.
+/// Middleware for the admin router. A request is let in if it carries
+/// either a valid upload token (`Authorization: Bearer`, compared in
+/// constant time; the CLI) or a valid Cloudflare Access JWT (the browser,
+/// and the CLI when it uses a service token). If neither is configured,
+/// everything is let in (a warning is logged at startup).
 async fn require_upload_token(
     State(state): State<Arc<AppState>>,
     request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    if let Some(expected) = &state.config.upload_token {
-        let supplied = request
-            .headers()
+    let token_cfg = state.config.upload_token.as_deref();
+    if token_cfg.is_none() && state.access.is_none() {
+        return Ok(next.run(request).await);
+    }
+
+    let headers = request.headers();
+    if let Some(expected) = token_cfg {
+        let supplied = headers
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .unwrap_or("");
-        if !db::constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
-            return Err(StatusCode::UNAUTHORIZED);
+            .and_then(|v| v.strip_prefix("Bearer "));
+        if let Some(supplied) = supplied {
+            if db::constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
+                return Ok(next.run(request).await);
+            }
         }
     }
-    Ok(next.run(request).await)
+    if let Some(verifier) = &state.access {
+        let jwt = headers
+            .get("cf-access-jwt-assertion")
+            .and_then(|v| v.to_str().ok());
+        if let Some(jwt) = jwt {
+            if verifier.verify(jwt).await {
+                return Ok(next.run(request).await);
+            }
+        }
+    }
+    Err(StatusCode::UNAUTHORIZED)
 }

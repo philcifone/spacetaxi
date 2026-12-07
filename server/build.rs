@@ -12,11 +12,12 @@ fn main() {
 
     // Skip the build when decrypt.js is already newer than every source
     // file. In Docker, web/src isn't copied in, so a prebuilt dist is used.
-    if dist_file.exists() && !sources_newer_than(&web_dir, &dist_file) {
+    let upload_file = web_dir.join("dist/upload.js");
+    if dist_file.exists() && upload_file.exists() && !sources_newer_than(&web_dir, &dist_file) {
         return;
     }
 
-    eprintln!("web/dist/decrypt.js missing or stale, building web assets...");
+    eprintln!("web/dist/*.js missing or stale, building web assets...");
 
     // Install npm dependencies if needed
     let node_modules = web_dir.join("node_modules");
