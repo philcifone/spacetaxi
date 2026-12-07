@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 pub struct UploadResponse {
     pub id: String,
     pub delete_token: String,
+    /// Base URL recipients should use for the share link (e.g. https://spacetaxi.cc).
+    /// Uploads go to the private admin host, but links point at the public host.
+    /// None on older servers; the CLI then falls back to the upload server URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
 }
 
 /// Response from POST /upload/init
@@ -80,6 +85,10 @@ pub struct UrlFragment {
     /// Base64-encoded nonce for chunked files
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
+    /// Plaintext size in bytes. The fragment comes from the sender, so the
+    /// browser can trust it to detect a server that dropped trailing chunks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 impl UrlFragment {
@@ -90,6 +99,7 @@ impl UrlFragment {
             key: Some(URL_SAFE_NO_PAD.encode(key)),
             salt: None,
             nonce: None,
+            size: None,
         }
     }
 
@@ -100,6 +110,7 @@ impl UrlFragment {
             key: None,
             salt: Some(URL_SAFE_NO_PAD.encode(salt)),
             nonce: None,
+            size: None,
         }
     }
 
@@ -110,6 +121,7 @@ impl UrlFragment {
             key: Some(URL_SAFE_NO_PAD.encode(key)),
             salt: None,
             nonce: Some(URL_SAFE_NO_PAD.encode(nonce)),
+            size: None,
         }
     }
 
@@ -120,7 +132,14 @@ impl UrlFragment {
             key: None,
             salt: Some(URL_SAFE_NO_PAD.encode(salt)),
             nonce: Some(URL_SAFE_NO_PAD.encode(nonce)),
+            size: None,
         }
+    }
+
+    /// Record the plaintext size (builder style)
+    pub fn with_size(mut self, size: u64) -> Self {
+        self.size = Some(size);
+        self
     }
 
     /// Encode to URL fragment string

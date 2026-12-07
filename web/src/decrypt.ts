@@ -4,14 +4,12 @@
 import { xchacha20poly1305 } from '@noble/ciphers/chacha';
 import { argon2id } from 'hash-wasm';
 
-declare global {
-  interface Window {
-    FILE_ID: string;
-    FILENAME: string;
-    FILE_SIZE: number;
-    HAS_PASSWORD: boolean;
-  }
-}
+// Page values, rendered by the server as data-* attributes on <body>
+// (no inline script, so the page's CSP can forbid inline scripts).
+const page = document.body.dataset;
+const FILE_ID = page.fileId ?? '';
+const FILENAME = page.filename ?? 'download';
+const HAS_PASSWORD = page.hasPassword === 'true';
 
 const NONCE_SIZE = 24;
 const TAG_SIZE = 16;
@@ -21,6 +19,7 @@ interface UrlFragment {
   key?: string;
   salt?: string;
   nonce?: string; // Base nonce for chunked files
+  size?: number;  // Plaintext size, set by the sender (newer CLIs)
 }
 
 interface FileMeta {
@@ -45,11 +44,8 @@ function base64UrlDecode(str: string): Uint8Array {
 
 function parseFragment(): UrlFragment | null {
   const hash = window.location.hash.slice(1);
-  console.log('[parseFragment] Raw hash:', hash);
-  console.log('[parseFragment] Hash length:', hash.length);
 
   if (!hash) {
-    console.error('[parseFragment] No hash found in URL');
     return null;
   }
 
@@ -58,12 +54,9 @@ function parseFragment(): UrlFragment | null {
     const base64 = hash.replace(/-/g, '+').replace(/_/g, '/');
     const padding = '='.repeat((4 - (base64.length % 4)) % 4);
     const decoded = atob(base64 + padding);
-    console.log('[parseFragment] Decoded JSON:', decoded);
     const parsed = JSON.parse(decoded);
-    console.log('[parseFragment] Parsed fragment:', parsed);
     return parsed;
   } catch (err) {
-    console.error('[parseFragment] Failed to parse fragment:', err);
     return null;
   }
 }
@@ -79,7 +72,12 @@ function showError(message: string) {
     error.textContent = message;
     error.style.display = 'block';
   }
-  updateStatus('Error');
+  updateStatus('');
+}
+
+function hideError() {
+  const error = document.getElementById('error');
+  if (error) error.style.display = 'none';
 }
 
 function showProgress(percent: number) {
@@ -90,29 +88,28 @@ function showProgress(percent: number) {
 }
 
 function showPasswordForm() {
+  const form = document.getElementById('passwordForm') as HTMLFormElement | null;
+  if (!form) return;
+  form.style.display = 'block';
+  // A real <form>, so Enter submits; we handle it here instead of navigating
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitPassword();
+  });
+  (document.getElementById('password') as HTMLInputElement | null)?.focus();
+  updateStatus('');
+}
+
+function hidePasswordForm() {
   const form = document.getElementById('passwordForm');
-  if (form) form.style.display = 'block';
-  updateStatus('Enter password to decrypt');
+  if (form) form.style.display = 'none';
 }
 
 function showDownloadButton(onClick: () => void) {
-  const container = document.querySelector('.container');
-  if (!container) return;
-
-  const existingBtn = document.getElementById('downloadBtn');
-  if (existingBtn) existingBtn.remove();
-
-  const btn = document.createElement('button');
-  btn.id = 'downloadBtn';
-  btn.textContent = 'Download';
+  const btn = document.getElementById('downloadBtn');
+  if (!btn) return;
   btn.onclick = onClick;
-
-  const status = document.getElementById('status');
-  if (status) {
-    container.insertBefore(btn, status);
-  } else {
-    container.appendChild(btn);
-  }
+  btn.style.display = 'block';
 }
 
 async function deriveKeyFromPassword(password: string, salt: Uint8Array): Promise<Uint8Array> {
@@ -144,33 +141,21 @@ function deriveChunkNonce(baseNonce: Uint8Array, chunkIndex: number): Uint8Array
   return nonce;
 }
 
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes.slice(0, 32)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
 function decryptSimple(key: Uint8Array, encrypted: Uint8Array): Uint8Array {
-  console.log('[decrypt] Key length:', key.length, 'bytes');
-  console.log('[decrypt] Key (first 32 bytes hex):', toHex(key));
-  console.log('[decrypt] Encrypted data length:', encrypted.length, 'bytes');
 
   if (encrypted.length < NONCE_SIZE + TAG_SIZE) {
     throw new Error(`Invalid encrypted data: only ${encrypted.length} bytes (need at least ${NONCE_SIZE + TAG_SIZE})`);
   }
 
-  const nonce = encrypted.slice(0, NONCE_SIZE);
-  const ciphertext = encrypted.slice(NONCE_SIZE);
+  const nonce = encrypted.subarray(0, NONCE_SIZE);
+  const ciphertext = encrypted.subarray(NONCE_SIZE);
 
-  console.log('[decrypt] Nonce (hex):', toHex(nonce));
-  console.log('[decrypt] Ciphertext length:', ciphertext.length, 'bytes');
-  console.log('[decrypt] Ciphertext first 32 bytes (hex):', toHex(ciphertext));
 
   try {
     const cipher = xchacha20poly1305(key, nonce);
     return cipher.decrypt(ciphertext);
   } catch (err) {
-    console.error('[decrypt] Decryption failed:', err);
-    console.error('[decrypt] This usually means: wrong key, corrupted data, or format mismatch');
-    throw err;
+    throw new Error('Decryption failed: wrong key or password, or the file is damaged');
   }
 }
 
@@ -193,9 +178,17 @@ function decryptChunked(key: Uint8Array, encrypted: Uint8Array, baseNonce: Uint8
       throw new Error(`Invalid chunk ${chunkIndex}: too small (${encryptedChunkSize} bytes)`);
     }
 
-    // Extract nonce and ciphertext for this chunk
-    const chunkNonce = encrypted.slice(offset, offset + NONCE_SIZE);
-    const ciphertext = encrypted.slice(offset + NONCE_SIZE, offset + encryptedChunkSize);
+    // Extract nonce and ciphertext for this chunk (subarray = no copy)
+    const chunkNonce = encrypted.subarray(offset, offset + NONCE_SIZE);
+    const ciphertext = encrypted.subarray(offset + NONCE_SIZE, offset + encryptedChunkSize);
+
+    // The nonce must be the one the sender derived for this position.
+    // The base nonce comes from the URL fragment (trusted), so this catches
+    // a server that reordered or swapped chunks.
+    const expected = deriveChunkNonce(baseNonce, chunkIndex);
+    if (!chunkNonce.every((b, i) => b === expected[i])) {
+      throw new Error(`Chunk ${chunkIndex} is out of place; the file was altered`);
+    }
 
     // Decrypt this chunk
     const cipher = xchacha20poly1305(key, chunkNonce);
@@ -219,7 +212,7 @@ function decryptChunked(key: Uint8Array, encrypted: Uint8Array, baseNonce: Uint8
 }
 
 function triggerDownload(data: Uint8Array, filename: string) {
-  const blob = new Blob([data], { type: 'application/octet-stream' });
+  const blob = new Blob([data as BlobPart], { type: 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -231,7 +224,7 @@ function triggerDownload(data: Uint8Array, filename: string) {
 }
 
 async function fetchMeta(): Promise<FileMeta> {
-  const response = await fetch(`/${window.FILE_ID}/meta`);
+  const response = await fetch(`/${FILE_ID}/meta`);
   if (!response.ok) {
     throw new Error(`Failed to fetch metadata: ${response.status}`);
   }
@@ -239,16 +232,16 @@ async function fetchMeta(): Promise<FileMeta> {
 }
 
 async function fetchBlob(): Promise<Uint8Array> {
-  updateStatus('Downloading encrypted file...');
+  updateStatus('Downloading…');
   showProgress(0);
 
-  const blobUrl = `/${window.FILE_ID}/blob`;
-  console.log('[fetchBlob] Fetching:', blobUrl);
+  const blobUrl = `/${FILE_ID}/blob`;
 
   const response = await fetch(blobUrl);
-  console.log('[fetchBlob] Response status:', response.status);
-  console.log('[fetchBlob] Content-Length header:', response.headers.get('Content-Length'));
 
+  if (response.status === 410) {
+    throw new Error('This link has expired or reached its download limit.');
+  }
   if (!response.ok) {
     throw new Error(`Failed to download: ${response.status}`);
   }
@@ -285,36 +278,46 @@ async function fetchBlob(): Promise<Uint8Array> {
   return result;
 }
 
-async function decryptAndDownload(key: Uint8Array, baseNonce?: Uint8Array) {
-  try {
-    const encrypted = await fetchBlob();
+// The encrypted blob, fetched at most once per page load. Fetching it is
+// what counts as a download on the server, so a mistyped password must not
+// trigger a second fetch (that would burn a one-time link).
+let encryptedCache: Uint8Array | null = null;
 
-    updateStatus('Decrypting...');
-    showProgress(100);
-
-    let decrypted: Uint8Array;
-    if (baseNonce) {
-      // Chunked file
-      decrypted = decryptChunked(key, encrypted, baseNonce);
-    } else {
-      // Simple file
-      decrypted = decryptSimple(key, encrypted);
-    }
-
-    updateStatus('Ready to download');
-
-    // Show download button instead of auto-downloading
-    showDownloadButton(() => {
-      triggerDownload(decrypted, window.FILENAME);
-      updateStatus('Complete!');
-    });
-  } catch (error) {
-    showError(error instanceof Error ? error.message : 'Decryption failed');
+async function decryptAndDownload(key: Uint8Array, baseNonce?: Uint8Array, expectedSize?: number) {
+  if (!encryptedCache) {
+    encryptedCache = await fetchBlob();
   }
+
+  updateStatus('Decrypting…');
+  showProgress(100);
+
+  const decrypted = baseNonce
+    ? decryptChunked(key, encryptedCache, baseNonce)
+    : decryptSimple(key, encryptedCache);
+
+  // The sender recorded the real size in the link; a shorter result means
+  // the server dropped data (chunked files could otherwise lose whole
+  // trailing chunks without any decryption error).
+  if (expectedSize !== undefined && decrypted.length !== expectedSize) {
+    throw new Error('The file is incomplete; it may have been tampered with');
+  }
+
+  // Free the ciphertext; we only need the plaintext from here on
+  encryptedCache = null;
+  // Done: the button replaces the progress bar
+  const container = document.getElementById('progressContainer');
+  if (container) container.style.display = 'none';
+  updateStatus('');
+
+  // Show download button instead of auto-downloading
+  showDownloadButton(() => {
+    triggerDownload(decrypted, FILENAME);
+    updateStatus('Saved. Check your downloads.');
+  });
 }
 
 // Password submission handler
-(window as any).submitPassword = async function() {
+async function submitPassword() {
   const input = document.getElementById('password') as HTMLInputElement;
   const password = input?.value;
 
@@ -325,57 +328,56 @@ async function decryptAndDownload(key: Uint8Array, baseNonce?: Uint8Array) {
 
   const fragment = parseFragment();
   if (!fragment?.salt) {
-    showError('Invalid URL - missing salt');
+    showError('This link is incomplete. Copy the whole link, including everything after the #.');
     return;
   }
 
+  hideError();
+
   try {
-    updateStatus('Deriving key from password...');
+    updateStatus('Checking password…');
     const salt = base64UrlDecode(fragment.salt);
     const key = await deriveKeyFromPassword(password, salt);
-
-    // Check if chunked (nonce present)
     const baseNonce = fragment.nonce ? base64UrlDecode(fragment.nonce) : undefined;
-
-    await decryptAndDownload(key, baseNonce);
+    await decryptAndDownload(key, baseNonce, fragment.size);
+    hidePasswordForm();
   } catch (error) {
-    showError('Invalid password or decryption failed');
+    // Network / expiry errors are worth showing as-is; decryption errors
+    // most likely mean a wrong password, and the blob stays cached for a retry.
+    showError(encryptedCache ? 'Wrong password, try again' : (error instanceof Error ? error.message : 'Download failed'));
   }
-};
+}
 
 // Main initialization
 async function init() {
   const fragment = parseFragment();
 
   if (!fragment) {
-    showError('Invalid URL - no decryption key found');
+    showError('This link is incomplete. Copy the whole link, including everything after the #.');
     return;
   }
 
   // Check if this is chunked (has nonce in fragment)
   const baseNonce = fragment.nonce ? base64UrlDecode(fragment.nonce) : undefined;
 
-  if (window.HAS_PASSWORD) {
+  if (HAS_PASSWORD) {
     // Password protected - need user input
     if (!fragment.salt) {
-      showError('Invalid URL - missing salt for password-protected file');
+      showError('This link is incomplete. Copy the whole link, including everything after the #.');
       return;
     }
     showPasswordForm();
   } else {
     // Direct decryption with key from URL
     if (!fragment.key) {
-      showError('Invalid URL - missing decryption key');
+      showError('This link is incomplete. Copy the whole link, including everything after the #.');
       return;
     }
 
     try {
-      console.log('[init] fragment.key (base64):', fragment.key);
       const key = base64UrlDecode(fragment.key);
-      console.log('[init] Decoded key length:', key.length, 'bytes');
-      await decryptAndDownload(key, baseNonce);
+      await decryptAndDownload(key, baseNonce, fragment.size);
     } catch (error) {
-      console.error('[init] Error during decryption:', error);
       showError(error instanceof Error ? error.message : 'Decryption failed');
     }
   }

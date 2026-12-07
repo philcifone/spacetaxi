@@ -29,7 +29,7 @@ impl ChunkedUpload {
         expires_at: Option<i64>,
         has_password: bool,
     ) -> Self {
-        let total_chunks = (total_size + chunk_size - 1) / chunk_size;
+        let total_chunks = total_size.div_ceil(chunk_size);
         Self {
             upload_id: upload_id.clone(),
             filename,
@@ -49,8 +49,14 @@ impl ChunkedUpload {
         }
     }
 
-    pub async fn save_chunk(&mut self, chunk_num: u64, data: &[u8]) -> Result<(), crate::storage::StorageError> {
-        self.storage.save_chunk(&self.upload_id, chunk_num, data).await?;
+    pub async fn save_chunk(
+        &mut self,
+        chunk_num: u64,
+        data: &[u8],
+    ) -> Result<(), crate::storage::StorageError> {
+        self.storage
+            .save_chunk(&self.upload_id, chunk_num, data)
+            .await?;
         self.received_chunks.insert(chunk_num);
         Ok(())
     }
@@ -63,6 +69,12 @@ impl ChunkedUpload {
         let mut chunks: Vec<_> = self.received_chunks.iter().copied().collect();
         chunks.sort();
         chunks
+    }
+
+    /// True when the upload was started more than a day ago and never
+    /// completed. The sweeper removes these.
+    pub fn is_stale(&self) -> bool {
+        crate::db::unix_now() - self.created_at > 24 * 3600
     }
 
     pub async fn cleanup(&self) -> Result<(), crate::storage::StorageError> {

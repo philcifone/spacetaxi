@@ -2,13 +2,22 @@ services:
   spacetaxi:
     build: .
     ports:
+      # Public: download pages only
       - "3000:3000"
+      # Admin: uploads. Bound to localhost so only cloudflared on this host
+      # reaches it. If cloudflared runs elsewhere, use your LAN IP and
+      # firewall it to that machine.
+      - "127.0.0.1:3001:3001"
     volumes:
       - spacetaxi-data:/data
     environment:
       - RUST_LOG=spacetaxi_server=info,tower_http=info
       - SPACETAXI_HOST=0.0.0.0
       - SPACETAXI_PORT=3000
+      - SPACETAXI_ADMIN_PORT=3001
+      - SPACETAXI_PUBLIC_URL=https://spacetaxi.cc
+      # Set in a .env file next to this one (gitignored): SPACETAXI_UPLOAD_TOKEN=...
+      - SPACETAXI_UPLOAD_TOKEN=${SPACETAXI_UPLOAD_TOKEN:?set SPACETAXI_UPLOAD_TOKEN in .env}
     restart: unless-stopped
 
 volumes:

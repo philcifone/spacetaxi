@@ -93,7 +93,8 @@ impl ChunkStorage {
     }
 
     pub fn chunk_path(&self, upload_id: &str, chunk_num: u64) -> PathBuf {
-        self.chunk_dir(upload_id).join(format!("{}.chunk", chunk_num))
+        self.chunk_dir(upload_id)
+            .join(format!("{}.chunk", chunk_num))
     }
 
     pub async fn create_upload_dir(&self, upload_id: &str) -> Result<(), StorageError> {
@@ -102,13 +103,22 @@ impl ChunkStorage {
         Ok(())
     }
 
-    pub async fn save_chunk(&self, upload_id: &str, chunk_num: u64, data: &[u8]) -> Result<(), StorageError> {
+    pub async fn save_chunk(
+        &self,
+        upload_id: &str,
+        chunk_num: u64,
+        data: &[u8],
+    ) -> Result<(), StorageError> {
         let path = self.chunk_path(upload_id, chunk_num);
         tokio::fs::write(&path, data).await?;
         Ok(())
     }
 
-    pub async fn load_chunk(&self, upload_id: &str, chunk_num: u64) -> Result<Vec<u8>, StorageError> {
+    pub async fn load_chunk(
+        &self,
+        upload_id: &str,
+        chunk_num: u64,
+    ) -> Result<Vec<u8>, StorageError> {
         let path = self.chunk_path(upload_id, chunk_num);
         let data = tokio::fs::read(&path).await?;
         Ok(data)
@@ -135,7 +145,13 @@ impl ChunkStorage {
         Ok(chunks)
     }
 
-    pub async fn assemble_chunks(&self, upload_id: &str, total_chunks: u64, target: &Storage, file_id: &str) -> Result<u64, StorageError> {
+    pub async fn assemble_chunks(
+        &self,
+        upload_id: &str,
+        total_chunks: u64,
+        target: &Storage,
+        file_id: &str,
+    ) -> Result<u64, StorageError> {
         let target_path = target.file_path(file_id);
         let mut file = tokio::fs::File::create(&target_path).await?;
         let mut total_size = 0u64;

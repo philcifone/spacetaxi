@@ -7,6 +7,7 @@ use spacetaxi_shared::{
 use std::path::Path;
 
 pub async fn chunked_upload(
+    client: &reqwest::Client,
     server: &str,
     file_path: &Path,
     key: &[u8; 32],
@@ -14,9 +15,8 @@ pub async fn chunked_upload(
     progress: &ProgressBar,
 ) -> Result<(UploadResponse, [u8; NONCE_SIZE]), CliError> {
     let file_size = std::fs::metadata(file_path)?.len();
-    let total_chunks = (file_size + CHUNK_SIZE as u64 - 1) / CHUNK_SIZE as u64;
+    let total_chunks = file_size.div_ceil(CHUNK_SIZE as u64);
 
-    let client = reqwest::Client::new();
     let server = server.trim_end_matches('/');
 
     // Generate base nonce for all chunks
@@ -47,8 +47,10 @@ pub async fn chunked_upload(
         request = request.header("X-Expires", expires.to_string());
     }
 
-    let filename_b64 =
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &metadata.filename);
+    let filename_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        &metadata.filename,
+    );
     request = request.header("X-Filename", filename_b64);
 
     let response = request.send().await?;
@@ -76,10 +78,11 @@ pub async fn chunked_upload(
         .await?;
 
     let chunks_already_uploaded: Vec<u64> = if status_response.status().is_success() {
-        let status: ChunkedUploadStatus = status_response.json().await.unwrap_or(ChunkedUploadStatus {
-            chunks_received: vec![],
-            total_chunks,
-        });
+        let status: ChunkedUploadStatus =
+            status_response.json().await.unwrap_or(ChunkedUploadStatus {
+                chunks_received: vec![],
+                total_chunks,
+            });
         status.chunks_received
     } else {
         vec![]
@@ -99,7 +102,9 @@ pub async fn chunked_upload(
         let chunk_size = std::cmp::min(remaining, CHUNK_SIZE as u64) as usize;
 
         // Read chunk
-        reader.get_mut().seek(std::io::SeekFrom::Start(bytes_processed))?;
+        reader
+            .get_mut()
+            .seek(std::io::SeekFrom::Start(bytes_processed))?;
         let bytes_read = reader.read(&mut buffer[..chunk_size])?;
         if bytes_read != chunk_size {
             return Err(CliError::UploadError(format!(
@@ -117,11 +122,15 @@ pub async fn chunked_upload(
         }
 
         // Encrypt chunk
-        let (encrypted, _) = crypto::encrypt_chunk(key, &buffer[..chunk_size], chunk_index, Some(&base_nonce))?;
+        let (encrypted, _) =
+            crypto::encrypt_chunk(key, &buffer[..chunk_size], chunk_index, Some(&base_nonce))?;
 
         // Upload chunk
         let response = client
-            .put(format!("{}/upload/{}/chunk/{}", server, upload_id, chunk_index))
+            .put(format!(
+                "{}/upload/{}/chunk/{}",
+                server, upload_id, chunk_index
+            ))
             .body(encrypted)
             .header("Content-Type", "application/octet-stream")
             .send()

@@ -7,7 +7,9 @@ use spacetaxi_shared::{UrlFragment, CHUNK_SIZE};
 use std::path::PathBuf;
 use thiserror::Error;
 
-const DEFAULT_SERVER: &str = "https://spacetaxi.cc";
+// Uploads go to the private admin host (behind Cloudflare Access).
+// Share links use the public host the server reports back.
+const DEFAULT_SERVER: &str = "https://drop.spacetaxi.cc";
 const SIMPLE_UPLOAD_THRESHOLD: u64 = 50 * 1024 * 1024; // 50MB
 
 #[derive(Parser, Debug)]
@@ -22,8 +24,10 @@ struct Args {
     #[arg(short = '1', long)]
     one_time: bool,
 
-    /// Require password for decryption
-    #[arg(short, long)]
+    /// Require password for decryption. Give -p with no value (after the
+    /// file: `spacetaxi app.dmg -p`) to be prompted instead of putting the
+    /// password in shell history.
+    #[arg(short, long, num_args = 0..=1, default_missing_value = "")]
     password: Option<String>,
 
     /// Max download count before deletion
@@ -35,7 +39,7 @@ struct Args {
     expires: String,
 
     /// Custom server URL
-    #[arg(short, long, default_value = DEFAULT_SERVER)]
+    #[arg(short, long, env = "SPACETAXI_SERVER", default_value = DEFAULT_SERVER)]
     server: String,
 }
 
@@ -103,7 +107,23 @@ fn create_progress_bar(total: u64, message: &str) -> ProgressBar {
 
 #[tokio::main]
 async fn main() -> Result<(), CliError> {
-    let args = Args::parse();
+    let mut args = Args::parse();
+
+    // `-p` with no value: prompt, so the password stays out of shell
+    // history and `ps` output.
+    if args.password.as_deref() == Some("") {
+        let pw = rpassword::prompt_password("Password: ")?;
+        let confirm = rpassword::prompt_password("Confirm password: ")?;
+        if pw != confirm {
+            return Err(CliError::UploadError("passwords do not match".to_string()));
+        }
+        if pw.is_empty() {
+            return Err(CliError::UploadError("password is empty".to_string()));
+        }
+        args.password = Some(pw);
+    }
+
+    let client = build_client()?;
 
     // Verify file exists
     if !args.file.exists() {
@@ -146,7 +166,7 @@ async fn main() -> Result<(), CliError> {
 
     println!("Encrypting {}...", filename);
 
-    let (id, fragment) = if file_size <= SIMPLE_UPLOAD_THRESHOLD {
+    let (response, fragment) = if file_size <= SIMPLE_UPLOAD_THRESHOLD {
         // Simple upload for small files
         let pb = create_progress_bar(file_size, "Encrypting");
         let data = std::fs::read(&args.file)?;
@@ -155,16 +175,21 @@ async fn main() -> Result<(), CliError> {
 
         let encrypted = spacetaxi_shared::crypto::encrypt_file(&key, &data)?;
 
-        println!("Uploading {} ({} bytes encrypted)...", filename, encrypted.len());
+        println!(
+            "Uploading {} ({} bytes encrypted)...",
+            filename,
+            encrypted.len()
+        );
         let pb = create_progress_bar(encrypted.len() as u64, "Uploading");
 
-        let response = upload::simple_upload(&args.server, &encrypted, &metadata, &pb).await?;
+        let response =
+            upload::simple_upload(&client, &args.server, &encrypted, &metadata, &pb).await?;
         pb.finish_with_message("Uploaded");
 
-        (response.id, fragment)
+        (response, fragment)
     } else {
         // Chunked upload for large files
-        let total_chunks = (file_size + CHUNK_SIZE as u64 - 1) / CHUNK_SIZE as u64;
+        let total_chunks = file_size.div_ceil(CHUNK_SIZE as u64);
         println!(
             "Large file detected ({:.2} MB), using chunked upload ({} chunks)...",
             file_size as f64 / 1024.0 / 1024.0,
@@ -174,7 +199,8 @@ async fn main() -> Result<(), CliError> {
         let pb = create_progress_bar(file_size, "Encrypting & Uploading");
 
         let (response, base_nonce) =
-            chunked::chunked_upload(&args.server, &args.file, &key, &metadata, &pb).await?;
+            chunked::chunked_upload(&client, &args.server, &args.file, &key, &metadata, &pb)
+                .await?;
 
         pb.finish_with_message("Uploaded");
 
@@ -186,18 +212,23 @@ async fn main() -> Result<(), CliError> {
             UrlFragment::new_chunked(&key, &base_nonce)
         };
 
-        (response.id, fragment)
+        (response, fragment)
     };
 
     // Build final URL
-    let fragment_encoded =
-        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, fragment.encode());
-    let url = format!(
-        "{}/{}#{}",
-        args.server.trim_end_matches('/'),
-        id,
-        fragment_encoded
+    // Record the plaintext size so the browser can detect truncation
+    let fragment = fragment.with_size(file_size);
+    let fragment_encoded = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        fragment.encode(),
     );
+    // Prefer the public URL the server reports; older servers don't send one
+    let base = response
+        .public_url
+        .as_deref()
+        .unwrap_or(&args.server)
+        .trim_end_matches('/');
+    let url = format!("{}/{}#{}", base, response.id, fragment_encoded);
 
     println!();
     println!("Share this link:");
@@ -220,6 +251,38 @@ async fn main() -> Result<(), CliError> {
     }
 
     Ok(())
+}
+
+/// HTTP client with auth headers taken from the environment:
+/// - SPACETAXI_TOKEN: the server's upload token (Authorization: Bearer)
+/// - CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET: a Cloudflare Access
+///   service token, so the CLI can pass the Access gate without a browser.
+fn build_client() -> Result<reqwest::Client, CliError> {
+    use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
+
+    let mut headers = HeaderMap::new();
+    let mut set = |name: &'static str, value: String| -> Result<(), CliError> {
+        let mut v = HeaderValue::from_str(&value)
+            .map_err(|_| CliError::UploadError(format!("invalid characters in {}", name)))?;
+        v.set_sensitive(true); // keep secrets out of debug output
+        headers.insert(name, v);
+        Ok(())
+    };
+
+    if let Ok(token) = std::env::var("SPACETAXI_TOKEN") {
+        set(AUTHORIZATION.as_str(), format!("Bearer {}", token))?;
+    }
+    if let (Ok(id), Ok(secret)) = (
+        std::env::var("CF_ACCESS_CLIENT_ID"),
+        std::env::var("CF_ACCESS_CLIENT_SECRET"),
+    ) {
+        set("cf-access-client-id", id)?;
+        set("cf-access-client-secret", secret)?;
+    }
+
+    Ok(reqwest::Client::builder()
+        .default_headers(headers)
+        .build()?)
 }
 
 fn humanize_duration(d: std::time::Duration) -> String {

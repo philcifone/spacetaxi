@@ -43,7 +43,10 @@ pub fn generate_salt() -> [u8; SALT_SIZE] {
 }
 
 /// Derive an encryption key from a password using Argon2id
-pub fn derive_key_from_password(password: &str, salt: &[u8]) -> Result<[u8; KEY_SIZE], CryptoError> {
+pub fn derive_key_from_password(
+    password: &str,
+    salt: &[u8],
+) -> Result<[u8; KEY_SIZE], CryptoError> {
     use argon2::{Algorithm, Argon2, Params, Version};
 
     let params = Params::new(ARGON2_M_COST, ARGON2_T_COST, ARGON2_P_COST, Some(KEY_SIZE))

@@ -20,3 +20,4 @@ reqwest = { workspace = true, features = ["blocking", "multipart", "stream", "js
 clap = { workspace = true }
 indicatif = { workspace = true }
 tokio = { workspace = true }
+rpassword = "7"

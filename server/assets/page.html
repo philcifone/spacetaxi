@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<!--
+  spacetaxi page shell: used for the download page and its error pages.
+  Rust fills {{TITLE}}, {{DATA}} (data-* attributes on <body>) and {{MAIN}};
+  see routes::render_page. Everything here is static: no inline scripts, so
+  the Content-Security-Policy can forbid them.
+
+  Header: the family top bar (~/.claude/patterns/top-bar.md), ported from
+  philcifone.com's SiteHeader.astro. Name tab only; there is no nav.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>{{TITLE}} · spacetaxi</title>
+<link rel="preload" href="/assets/fonts/young-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/courier-prime-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  /* ---- Fonts: self-hosted, Latin subset (Fontsource files) */
+  @font-face { font-family: 'Young Serif'; font-weight: 400; font-display: swap;
+    src: url('/assets/fonts/young-serif-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Courier Prime'; font-weight: 400; font-display: swap;
+    src: url('/assets/fonts/courier-prime-latin-400-normal.woff2') format('woff2'); }
+
+  /* ---- Tokens: Gruvbox, as philcifone.com's tokens.css. Follows the
+     device's light/dark setting. */
+  :root {
+    color-scheme: light dark;
+    --paper: #fbf8f1;
+    --card: #f2ede1;      /* the bar and the panel: a step off the page */
+    --ink: #282828;
+    --muted: #5a524c;
+    --rule: #d5c4a1;
+    --accent: #79740e;    /* gruvbox faded green */
+    --accent-ink: #fbf8f1;
+    --danger: #9d0006;    /* gruvbox faded red */
+    --font-heading: 'Young Serif', Georgia, serif;
+    --font-mono: 'Courier Prime', 'Courier New', monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #1d2021;
+      --card: #282828;
+      --ink: #ebdbb2;
+      --muted: #a89984;
+      --rule: #504945;
+      --accent: #98971a;
+      --accent-ink: #1d2021;
+      --danger: #fb4934;
+    }
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  /* ---- Top bar: frosted, with the dark name tab hanging from the top-left
+     edge. The tab is a flat block plus one fixed-size SVG curve, so the
+     curve never stretches. */
+  .top {
+    --bar: 44px;
+    --depth: 48px;
+    --name-w: 172px;
+    --curve: 49.2px;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: calc(var(--bar) + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+  .top::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 calc(env(safe-area-inset-left) + var(--name-w) / 2);
+    z-index: -1;
+    border-bottom: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--card) 82%, transparent);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+  }
+  @supports not (backdrop-filter: blur(1px)) { .top::before { background: var(--card); } }
+  .name {
+    --fill: #1d2021;
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: grid;
+    place-items: center;
+    width: calc(var(--name-w) + env(safe-area-inset-left));
+    height: calc(var(--depth) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) calc(var(--curve) / 2) 0 env(safe-area-inset-left);
+    font-family: var(--font-heading);
+    font-size: 1.15rem;
+    color: #d5c4a1;
+    filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.25));
+  }
+  .name::before { content: ''; position: absolute; inset: 0 var(--curve) 0 0; background: var(--fill); }
+  .name svg {
+    position: absolute;
+    top: 0;
+    left: calc(100% - var(--curve) - 1px);
+    width: calc(var(--curve) + 1px);
+    height: 100%;
+    fill: var(--fill);
+  }
+  .name span { position: relative; white-space: nowrap; margin-bottom: calc(var(--depth) - var(--bar)); }
+  .name .small { display: none; }
+
+  /* ---- The panel */
+  main {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    padding: 32px max(20px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  }
+  .panel {
+    width: 100%;
+    max-width: 30rem;
+    background: var(--card);
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    padding: 36px 28px 28px;
+    text-align: center;
+  }
+  h1 {
+    font-family: var(--font-heading);
+    font-weight: 400;
+    font-size: clamp(1.45rem, 1.2rem + 1.2vw, 1.85rem);
+    line-height: 1.25;
+    overflow-wrap: anywhere; /* long filenames wrap instead of overflowing */
+  }
+  .meta, .status, .note { color: var(--muted); }
+  .meta { margin-top: 6px; }
+  .lead { margin-top: 14px; color: var(--muted); }
+
+  .progress-container {
+    display: none;
+    height: 6px;
+    margin-top: 28px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--rule) 70%, transparent);
+    overflow: hidden;
+  }
+  .progress { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+  .status { margin-top: 12px; font-size: 0.95rem; min-height: 1.5em; }
+  .status:empty { display: none; }
+  .error { display: none; margin-top: 12px; color: var(--danger); }
+
+  .password-form { display: none; margin-top: 24px; }
+  .password-form label { display: block; margin-bottom: 8px; color: var(--muted); }
+  input[type=password] {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 16px; /* 16px stops iOS zooming in on focus */
+  }
+  input[type=password]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  button {
+    width: 100%;
+    margin-top: 14px;
+    padding: 14px 20px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-family: var(--font-heading);
+    font-weight: 400;
+    font-size: 1.25rem;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+  button:active { filter: brightness(0.95); }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  #downloadBtn { display: none; margin-top: 24px; }
+
+  .note {
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px solid var(--rule);
+    font-size: 0.85rem;
+  }
+
+  /* Phones: the narrower name tab with its shorter curve */
+  @media (max-width: 39.99rem) {
+    .top { --name-w: 128px; --curve: 28px; }
+    .name { font-size: 1rem; }
+    .name .big { display: none; }
+    .name .small { display: block; }
+    .panel { padding: 28px 20px 22px; }
+  }
+  @media (max-width: 399px) {
+    .top { --name-w: 112px; }
+    .name { font-size: 0.92rem; }
+  }
+</style>
+</head>
+<body{{DATA}}>
+<header class="top">
+  <div class="name">
+    <svg class="big" viewBox="0 0 50.2 48" preserveAspectRatio="none" aria-hidden="true"><path d="M 0 0 L 0 48 L 1 48 C 35.44 48 15.76 0 50.2 0 Z"/></svg>
+    <svg class="small" viewBox="0 0 29 48" preserveAspectRatio="none" aria-hidden="true"><path d="M 0 0 L 0 48 L 1 48 C 26.2 48 3.8 0 29 0 Z"/></svg>
+    <span>spacetaxi</span>
+  </div>
+</header>
+<main>
+  <section class="panel">
+{{MAIN}}
+  </section>
+</main>
+</body>
+</html>

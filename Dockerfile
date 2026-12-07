@@ -51,9 +51,10 @@ RUN mkdir -p /data/files /data/chunks
 ENV SPACETAXI_DATA_DIR=/data
 ENV SPACETAXI_HOST=0.0.0.0
 ENV SPACETAXI_PORT=3000
+ENV SPACETAXI_ADMIN_PORT=3001
 ENV RUST_LOG=spacetaxi_server=info,tower_http=info
 
-EXPOSE 3000
+EXPOSE 3000 3001
 
 VOLUME ["/data"]
 

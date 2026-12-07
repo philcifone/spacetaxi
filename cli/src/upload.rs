@@ -4,13 +4,12 @@ use reqwest::multipart::{Form, Part};
 use spacetaxi_shared::{UploadMetadata, UploadResponse};
 
 pub async fn simple_upload(
+    client: &reqwest::Client,
     server: &str,
     encrypted_data: &[u8],
     metadata: &UploadMetadata,
     progress: &ProgressBar,
 ) -> Result<UploadResponse, CliError> {
-    let client = reqwest::Client::new();
-
     // Create multipart form with the encrypted blob
     let part = Part::bytes(encrypted_data.to_vec())
         .file_name(metadata.filename.clone())
@@ -35,8 +34,10 @@ pub async fn simple_upload(
     }
 
     // Encode filename as base64 to handle special characters
-    let filename_b64 =
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &metadata.filename);
+    let filename_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        &metadata.filename,
+    );
     request = request.header("X-Filename", filename_b64);
 
     progress.set_position(encrypted_data.len() as u64);
