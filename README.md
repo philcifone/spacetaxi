@@ -54,8 +54,8 @@ Check the releases page for pre-built binaries for your platform.
 # Basic upload
 spacetaxi myfile.txt
 
-# Password-protected upload
-spacetaxi -p mysecretpassword myfile.txt
+# Password-protected upload (prompts, keeps the password out of shell history)
+spacetaxi myfile.txt -p
 
 # One-time download (deleted after first access)
 spacetaxi -1 myfile.txt
@@ -72,10 +72,10 @@ spacetaxi -s https://myserver.example.com myfile.txt
 | Flag | Short | Description | Default |
 |------|-------|-------------|---------|
 | `--one-time` | `-1` | Delete after first download | false |
-| `--password <pass>` | `-p` | Require password for decryption | none |
+| `--password [pass]` | `-p` | Require password; with no value, prompts | none |
 | `--max-downloads <n>` | `-m` | Max download count before deletion | unlimited |
 | `--expires <duration>` | `-e` | Expiration time (e.g., "1h", "7d") | 24h |
-| `--server <url>` | `-s` | Custom server URL | spacetaxi.cc |
+| `--server <url>` | `-s` | Upload server (env `SPACETAXI_SERVER`) | drop.spacetaxi.cc |
 
 ### Output
 
@@ -86,6 +86,18 @@ https://spacetaxi.cc/abc123#<base64-key>
 ```
 
 The portion after `#` is the decryption key. It is never sent to the server.
+
+### Authentication
+
+Uploads are private. The CLI reads its credentials from the environment:
+
+| Variable | Purpose |
+|----------|---------|
+| `SPACETAXI_TOKEN` | The server's `SPACETAXI_UPLOAD_TOKEN` |
+| `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Cloudflare Access service token, if the upload host is behind Access |
+
+Put them in a file only you can read (`chmod 600`) and source it from your
+shell profile.
 
 ## Server Deployment
 
@@ -105,28 +117,15 @@ cargo build --release -p spacetaxi-server
 cd web && npm install && npm run build && cd ..
 ```
 
-3. Create a configuration file:
+3. Create the data directory and a secrets file:
 
 ```bash
-cp config.example.toml config.toml
-# Edit as needed
+mkdir -p /var/lib/spacetaxi
+install -m 600 /dev/null /etc/spacetaxi.env
+echo "SPACETAXI_UPLOAD_TOKEN=$(openssl rand -base64 32)" >> /etc/spacetaxi.env
 ```
 
-4. Create data directory:
-
-```bash
-mkdir -p /var/lib/spacetaxi/files /var/lib/spacetaxi/chunks
-```
-
-5. Run the server:
-
-```bash
-SPACETAXI_CONFIG=/etc/spacetaxi/config.toml \
-SPACETAXI_DATA_DIR=/var/lib/spacetaxi \
-./target/release/spacetaxi-server
-```
-
-For production, create a systemd service:
+4. Create a systemd service:
 
 ```ini
 # /etc/systemd/system/spacetaxi.service
@@ -136,15 +135,25 @@ After=network.target
 
 [Service]
 Type=simple
-User=spacetaxi
 ExecStart=/usr/local/bin/spacetaxi-server
-Environment=SPACETAXI_CONFIG=/etc/spacetaxi/config.toml
 Environment=SPACETAXI_DATA_DIR=/var/lib/spacetaxi
+# 0.0.0.0 so cloudflared on another host can reach it; firewall port 3001
+# to that host only. If cloudflared runs in this container, use 127.0.0.1.
+Environment=SPACETAXI_HOST=0.0.0.0
+Environment=SPACETAXI_PORT=3000
+Environment=SPACETAXI_ADMIN_PORT=3001
+Environment=SPACETAXI_PUBLIC_URL=https://spacetaxi.cc
 Environment=RUST_LOG=spacetaxi_server=info
+EnvironmentFile=/etc/spacetaxi.env
 Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target
+```
+
+```bash
+sudo cp target/release/spacetaxi-server /usr/local/bin/
+sudo systemctl daemon-reload && sudo systemctl enable --now spacetaxi
 ```
 
 ### Docker
@@ -163,31 +172,51 @@ The server will be available at `http://localhost:3000`. Data is persisted in a 
 
 ### Configuration
 
-Create `config.toml` from the example:
-
-```toml
-[server]
-host = "127.0.0.1"
-port = 3000
-
-[storage]
-data_dir = "./data"
-max_file_size = 5368709120  # 5GB
-
-[limits]
-default_expiration = 86400   # 24 hours
-max_expiration = 604800      # 7 days
-```
-
-Alternatively, use environment variables:
+The server is configured with environment variables (`config.example.toml`
+is not read yet):
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SPACETAXI_CONFIG` | Path to config file | config.toml |
 | `SPACETAXI_DATA_DIR` | Data directory | ./data |
 | `SPACETAXI_HOST` | Bind address | 127.0.0.1 |
-| `SPACETAXI_PORT` | Bind port | 3000 |
+| `SPACETAXI_PORT` | Public port: download pages only | 3000 |
+| `SPACETAXI_ADMIN_PORT` | Admin port: uploads. Never expose publicly | 3001 |
+| `SPACETAXI_UPLOAD_TOKEN` | Bearer token required on the admin port | unset (warns) |
+| `SPACETAXI_PUBLIC_URL` | Base URL used in share links | upload server URL |
 | `RUST_LOG` | Log level | info |
+
+Generate a token with `openssl rand -base64 32`.
+
+### Two ports, two hostnames
+
+| Hostname | Port | Who reaches it |
+|----------|------|----------------|
+| `spacetaxi.cc` | 3000 | Anyone with a link. Serves only `/{id}` pages and blobs; `/` is a 404. |
+| `drop.spacetaxi.cc` | 3001 | Only you: Cloudflare Tunnel with Access in front. |
+
+### Deploying with Cloudflare Tunnel + Access
+
+The same steps as glitchRx's `docs/hosting.md` section 4, with two public
+hostnames on one tunnel:
+
+1. Set `SPACETAXI_UPLOAD_TOKEN` and `SPACETAXI_PUBLIC_URL=https://spacetaxi.cc`
+   for the server, and restart it.
+2. In Zero Trust -> Networks -> Tunnels, on the existing tunnel add two
+   public hostnames: `spacetaxi.cc` -> `http://<host>:3000` and
+   `drop.spacetaxi.cc` -> `http://<host>:3001`.
+3. **Before step 2 goes live**, in Zero Trust -> Access -> Applications add a
+   self-hosted app for `drop.spacetaxi.cc` with an Allow policy for your
+   email. Do NOT put Access on `spacetaxi.cc`; recipients must reach it.
+4. For the CLI: Access -> Service credentials -> create a service token,
+   then add a second policy on the same app with action **Service Auth**
+   including that token. Put its ID and secret in `CF_ACCESS_CLIENT_ID` /
+   `CF_ACCESS_CLIENT_SECRET`.
+5. Check: `curl -I https://drop.spacetaxi.cc/upload` from a phone off your
+   network should redirect to the Cloudflare login; `spacetaxi test.txt`
+   should print a `https://spacetaxi.cc/...` link that opens.
+
+Note: Cloudflare's free plan caps a request body at 100MB. Chunks are
+10MB and simple uploads at most 50MB, so this is fine.
 
 ### Reverse proxy
 
@@ -201,10 +230,9 @@ server {
     ssl_certificate /path/to/cert.pem;
     ssl_certificate_key /path/to/key.pem;
 
-    client_max_body_size 5G;
 
     location / {
-        proxy_pass http://127.0.0.1:3000;
+        proxy_pass http://127.0.0.1:3000;  # public port only
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -223,6 +251,9 @@ server {
 - **Encryption**: XChaCha20-Poly1305 with 192-bit nonces (safe for random generation) and authenticated encryption.
 - **Password derivation**: Argon2id with m=64MB, t=3, p=4 for password-protected files.
 - **Delete tokens**: Each upload receives a token for owner-controlled deletion.
+- **Private uploads**: uploads exist only on the admin port, behind a token (and ideally Cloudflare Access).
+- **Download limits**: a download is counted, atomically, when the encrypted blob is fetched, not when the page is viewed, so link previews don't burn one-time links.
+- **Integrity**: the browser checks each chunk's nonce against its position and the total size against the size in the link, so a server can't reorder or truncate a file unnoticed.
 - **No logging of keys**: The server never has access to encryption keys and cannot decrypt files.
 
 ## Development

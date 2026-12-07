@@ -6,37 +6,43 @@ Encrypted file sharing CLI and server. Files are encrypted client-side; the serv
 
 ```
 spacetaxi/
-├── cli/              # Rust CLI binary
-│   ├── src/
-│   │   ├── main.rs
-│   │   ├── crypto.rs    # Encryption/key generation
-│   │   ├── upload.rs    # Simple upload (<50MB)
-│   │   └── chunked.rs   # Chunked upload (>50MB, resumable)
-│   └── Cargo.toml
+├── cli/              # Rust CLI binary (`spacetaxi`)
+│   └── src/
+│       ├── main.rs      # Args, encryption, share-link output
+│       ├── upload.rs    # Simple upload (<=50MB, one request)
+│       └── chunked.rs   # Chunked upload (>50MB, 10MB chunks)
 ├── server/           # Rust server (Axum)
 │   ├── src/
-│   │   ├── main.rs
-│   │   ├── routes.rs
-│   │   ├── chunked.rs   # Chunked upload handling
-│   │   ├── storage.rs
-│   │   └── db.rs
-│   ├── templates/    # Askama HTML templates
-│   └── Cargo.toml
-├── web/              # Browser decryption UI
-│   ├── src/
-│   │   ├── decrypt.ts
-│   │   └── ui.ts
-│   ├── package.json
+│   │   ├── main.rs      # Router, config from env, expiry sweeper
+│   │   ├── routes.rs    # All handlers; download page HTML is inline here
+│   │   ├── chunked.rs   # In-memory chunked-upload sessions
+│   │   ├── storage.rs   # Blob + chunk files on disk
+│   │   └── db.rs        # SQLite (sqlx), schema created at startup
+│   ├── assets/       # page.html shell + fonts/ (Young Serif, Courier Prime), embedded
+│   └── build.rs      # Builds web/dist/decrypt.js if it is missing
+├── web/              # Browser decryption script (bundled into the server)
+│   ├── src/decrypt.ts
 │   └── build.mjs     # esbuild script
-├── shared/           # Shared types/crypto between CLI and server
-│   ├── src/
-│   │   ├── lib.rs
-│   │   ├── crypto.rs
-│   │   └── types.rs
-│   └── Cargo.toml
+├── shared/           # Crypto + wire types shared by CLI and server
+│   └── src/{lib,crypto,types}.rs
+├── 000-default.html  # Catch-all page for the reverse proxy's default vhost
 ├── SPEC.md
+├── VOCAB.md          # Project terminology
 └── Cargo.toml        # Workspace
 ```
+
+Notes:
+- There are no Askama templates. The page shell is `server/assets/page.html`
+  (family top bar, Gruvbox tokens, fonts), filled by `routes::render_page`
+  with `{{TITLE}}`, `{{DATA}}`, `{{MAIN}}`. decrypt.js reads values from
+  `<body data-*>`; no inline scripts, because the CSP forbids them.
+- `build.rs` only builds decrypt.js when the file is missing. After editing
+  `web/src`, run `npm run build` in `web/` yourself.
+- `/` has no route on purpose; only `/{id}` download pages are browsable.
+- Two routers in `main.rs`: public (downloads) and admin (uploads). Never
+  add an upload or management route to the public router.
+- A download is counted in `download_blob` via `db::claim_download`, not on
+  page view (link previewers would burn one-time links).
 
 ## Build & Run
 
@@ -63,9 +69,9 @@ docker compose up -d
 ## Key Dependencies
 
 - **CLI**: clap, reqwest, chacha20poly1305, argon2, base64, indicatif
-- **Server**: axum, tokio, sqlx (SQLite), tower-http, tower (rate limiting), askama
+- **Server**: axum, tokio, sqlx (SQLite), tower-http (CORS). No rate limiting yet.
 - **Shared**: serde, thiserror, chacha20poly1305, argon2
-- **Web**: esbuild, typescript, @noble/ciphers, argon2-browser
+- **Web**: esbuild, typescript, @noble/ciphers, hash-wasm (Argon2id)
 
 ## Code Style
 
@@ -92,7 +98,13 @@ docker compose up -d
 
 ## Environment Variables
 
-- `SPACETAXI_CONFIG`: Path to server config file (default: config.toml)
 - `SPACETAXI_DATA_DIR`: Data directory for files and database (default: ./data)
 - `SPACETAXI_HOST`: Server bind address (default: 127.0.0.1)
-- `SPACETAXI_PORT`: Server bind port (default: 3000)
+- `SPACETAXI_PORT`: Public port, download pages only (default: 3000)
+- `SPACETAXI_ADMIN_PORT`: Admin port, uploads; tunnel + Access only (default: 3001)
+- `SPACETAXI_UPLOAD_TOKEN`: Bearer token required on the admin port
+- `SPACETAXI_PUBLIC_URL`: Base URL for share links (https://spacetaxi.cc)
+- CLI: `SPACETAXI_SERVER`, `SPACETAXI_TOKEN`, `CF_ACCESS_CLIENT_ID/SECRET`
+
+`config.example.toml` is NOT read by the server yet; only the env vars above
+are. Max file size (5GB) is hard-coded in `server/src/main.rs`.
