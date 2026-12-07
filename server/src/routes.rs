@@ -251,6 +251,23 @@ pub async fn chunked_status(
     }))
 }
 
+/// DELETE /upload/{upload_id} - cancel an in-progress chunked upload
+/// and delete the chunks received so far
+pub async fn chunked_cancel(
+    State(state): State<Arc<AppState>>,
+    Path(upload_id): Path<String>,
+) -> StatusCode {
+    let removed = state.chunked_uploads.write().await.remove(&upload_id);
+    match removed {
+        Some(upload) => {
+            let _ = upload.cleanup().await;
+            tracing::info!("Cancelled chunked upload: {}", upload_id);
+            StatusCode::NO_CONTENT
+        }
+        None => StatusCode::NOT_FOUND,
+    }
+}
+
 /// POST /upload/{upload_id}/complete
 pub async fn chunked_complete(
     State(state): State<Arc<AppState>>,

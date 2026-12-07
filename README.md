@@ -202,6 +202,8 @@ admin port is open and the server logs a warning.
 `https://drop.spacetaxi.cc/` (the admin port's `/`) is a web page for
 sending files: pick or drop a file, choose expiry (1h / 24h / 7d),
 one-time, max downloads and an optional password, then copy the link.
+Send turns into Cancel while uploading; cancelling deletes the chunks
+already sent.
 Files are encrypted in the browser, in the same format as the CLI.
 
 ### Two ports, two hostnames

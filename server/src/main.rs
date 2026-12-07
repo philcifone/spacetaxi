@@ -171,6 +171,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/upload/{upload_id}/chunk/{chunk_num}",
             put(routes::chunked_upload_chunk),
         )
+        .route(
+            "/upload/{upload_id}",
+            axum::routing::delete(routes::chunked_cancel),
+        )
         .route("/upload/{upload_id}/status", get(routes::chunked_status))
         .route(
             "/upload/{upload_id}/complete",
