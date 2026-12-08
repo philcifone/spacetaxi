@@ -120,7 +120,7 @@ cd web && npm install && npm run build && cd ..
 3. Create the data directory and a secrets file:
 
 ```bash
-mkdir -p /var/lib/spacetaxi
+mkdir -p /var/lib/spacetaxi   # or keep an existing data dir; see note below
 install -m 600 /dev/null /etc/spacetaxi.env
 echo "SPACETAXI_UPLOAD_TOKEN=$(openssl rand -base64 32)" >> /etc/spacetaxi.env
 ```
@@ -157,6 +157,35 @@ WantedBy=multi-user.target
 sudo cp target/release/spacetaxi-server /usr/local/bin/
 sudo systemctl daemon-reload && sudo systemctl enable --now spacetaxi
 ```
+
+### Updating an existing install
+
+Phil's server: an LXC container, systemd unit `spacetaxi`, code checked
+out at `/opt/spacetaxi` (a git clone of this repo), settings in
+`/etc/spacetaxi.env`, data in `/opt/spacetaxi/data`.
+
+```bash
+cd /opt/spacetaxi
+git pull
+cd web && npm install && npm run build && cd ..
+cargo build --release -p spacetaxi-server
+sudo systemctl restart spacetaxi
+sudo journalctl -u spacetaxi -n 10 --no-pager
+```
+
+It worked if the log shows both "Public (downloads) listening on ...:3000"
+and "Admin (uploads) listening on ...:3001".
+
+Pitfalls met on 2026-12-07:
+- **Still the old server** (log says "Starting spacetaxi server on"): the
+  build didn't pick up new code. Check `git log -1` in `/opt/spacetaxi`.
+- **`SPACETAXI_DATA_DIR` must point at the existing data**, or old links
+  look gone and the server starts a fresh, empty database.
+- **Permission denied at startup**: the service's `User=` must own the data
+  directory: `sudo chown -R <user>:<user> /opt/spacetaxi/data`, then
+  `sudo systemctl reset-failed spacetaxi && sudo systemctl restart spacetaxi`.
+- **Upload page refused** with Access working: `SPACETAXI_ACCESS_TEAM` /
+  `_AUD` missing or wrong. The log names the reason ("rejected Access token: ...").
 
 ### Docker
 
@@ -228,6 +257,11 @@ hostnames on one tunnel:
    email. Do NOT put Access on `spacetaxi.cc`; recipients must reach it.
    Copy the application's **Audience (AUD) tag** into `SPACETAXI_ACCESS_AUD`
    and your team name into `SPACETAXI_ACCESS_TEAM`, then restart the server.
+   The dashboard hides the AUD tag well. Easier: log in at
+   `drop.spacetaxi.cc`, copy the `CF_Authorization` cookie from the
+   browser's dev tools, and decode it:
+   `echo '<cookie>' | cut -d. -f2 | tr '_-' '/+' | base64 -d; echo`.
+   `"aud"` is the AUD tag; `"iss"` is `https://<team>.cloudflareaccess.com`.
 4. For the CLI: Access -> Service credentials -> create a service token,
    then add a second policy on the same app with action **Service Auth**
    including that token. Put its ID and secret in `CF_ACCESS_CLIENT_ID` /

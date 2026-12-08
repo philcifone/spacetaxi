@@ -93,15 +93,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Ensure data directory exists
-    std::fs::create_dir_all(&config.data_dir)?;
-    std::fs::create_dir_all(config.data_dir.join("files"))?;
+    // Errors here name the path: a bare "Permission denied" at startup
+    // gives no clue which directory the service user can't write.
+    let with_path = |what: &str, path: &std::path::Path, e: std::io::Error| {
+        format!(
+            "{} {}: {} (does the service user own the data directory?)",
+            what,
+            path.display(),
+            e
+        )
+    };
+    std::fs::create_dir_all(&config.data_dir)
+        .map_err(|e| with_path("creating", &config.data_dir, e))?;
+    let files_dir = config.data_dir.join("files");
+    std::fs::create_dir_all(&files_dir).map_err(|e| with_path("creating", &files_dir, e))?;
     // Chunked-upload sessions live in memory, so any chunks on disk at
     // startup belong to sessions lost in a restart. Clear them out.
     let chunks_dir = config.data_dir.join("chunks");
     if chunks_dir.exists() {
-        std::fs::remove_dir_all(&chunks_dir)?;
+        std::fs::remove_dir_all(&chunks_dir).map_err(|e| with_path("clearing", &chunks_dir, e))?;
     }
-    std::fs::create_dir_all(&chunks_dir)?;
+    std::fs::create_dir_all(&chunks_dir).map_err(|e| with_path("creating", &chunks_dir, e))?;
 
     // Initialize database
     let db_path = config.data_dir.join("spacetaxi.db");
