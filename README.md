@@ -1,11 +1,5 @@
 # spacetaxi
 
-## AI DISCLAIMER
-
-THIS IS AN LLM-ASSISTED PROJECT - USE AT YOUR OWN RISK!!!
-
-NO WARRANTIES PROVIDED OR PRIVACY/SECURITY GUARANTEED
-
 ## Project
 
 End-to-end encrypted file sharing, self-hosted. Files are encrypted on the
@@ -130,15 +124,31 @@ cargo build --release -p spacetaxi-server
 cd web && npm install && npm run build && cd ..
 ```
 
-3. Create the data directory and a secrets file:
+3. Create the data directory and the settings file. All settings live in
+   one file, `/etc/spacetaxi.env`, one `NAME=value` per line (no `export`,
+   no quotes needed). It is `chmod 600` because it holds the upload token.
 
 ```bash
-mkdir -p /var/lib/spacetaxi   # or keep an existing data dir; see note below
+mkdir -p /var/lib/spacetaxi   # or use an existing data dir
+# The service's User= must own it: chown -R user:user /var/lib/spacetaxi
 install -m 600 /dev/null /etc/spacetaxi.env
-echo "SPACETAXI_UPLOAD_TOKEN=$(openssl rand -base64 32)" >> /etc/spacetaxi.env
+cat >> /etc/spacetaxi.env <<EOF
+SPACETAXI_UPLOAD_TOKEN=$(openssl rand -base64 32)
+SPACETAXI_DATA_DIR=/var/lib/spacetaxi
+SPACETAXI_PUBLIC_URL=https://spacetaxi.cc
+SPACETAXI_ACCESS_TEAM=<your-team>
+SPACETAXI_ACCESS_AUD=<application-aud-tag>
+# 0.0.0.0 if cloudflared runs outside this container (e.g. on the host);
+# 127.0.0.1 if it runs inside it.
+SPACETAXI_HOST=0.0.0.0
+EOF
 ```
 
-4. Create a systemd service:
+   Ports default to 3000 (downloads) and 3001 (uploads); add
+   `SPACETAXI_PORT` / `SPACETAXI_ADMIN_PORT` lines only to change them.
+
+4. Create a systemd service. The unit itself holds no settings; it just
+   loads the file:
 
 ```ini
 # /etc/systemd/system/spacetaxi.service
@@ -149,16 +159,6 @@ After=network.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/spacetaxi-server
-Environment=SPACETAXI_DATA_DIR=/var/lib/spacetaxi
-# 0.0.0.0 so cloudflared on another host can reach it; firewall port 3001
-# to that host only. If cloudflared runs in this container, use 127.0.0.1.
-Environment=SPACETAXI_HOST=0.0.0.0
-Environment=SPACETAXI_PORT=3000
-Environment=SPACETAXI_ADMIN_PORT=3001
-Environment=SPACETAXI_PUBLIC_URL=https://spacetaxi.cc
-Environment=SPACETAXI_ACCESS_TEAM=<your-team>
-Environment=SPACETAXI_ACCESS_AUD=<application-aud-tag>
-Environment=RUST_LOG=spacetaxi_server=info
 EnvironmentFile=/etc/spacetaxi.env
 Restart=on-failure
 
@@ -212,12 +212,25 @@ cd web && npm install && npm run build && cd ..
 docker compose up -d
 ```
 
+Docker Compose needs the upload token in a `.env` file next to
+`docker-compose.yml` (gitignored; compose refuses to start without it):
+
+```bash
+echo "SPACETAXI_UPLOAD_TOKEN=$(openssl rand -base64 32)" > .env && chmod 600 .env
+```
+
 The server will be available at `http://localhost:3000`. Data is persisted in a Docker volume.
 
 ### Configuration
 
-The server is configured with environment variables (`config.example.toml`
-is not read yet):
+The server is configured only with environment variables. (There is a
+`config.example.toml`, but the server does not read it; ignore it.) Where
+you set them depends on how you run it:
+
+- **systemd:** everything in `/etc/spacetaxi.env`, loaded by the unit's
+  `EnvironmentFile=` line. After editing it, `sudo systemctl restart spacetaxi`.
+- **Docker:** `docker-compose.yml`, with the token in `.env`.
+- **Dev:** export them in your shell.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
