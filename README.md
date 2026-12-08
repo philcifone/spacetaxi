@@ -8,7 +8,16 @@ NO WARRANTIES PROVIDED OR PRIVACY/SECURITY GUARANTEED
 
 ## Project
 
-End-to-end encrypted file sharing. Files are encrypted client-side before upload; the server never sees plaintext data or decryption keys.
+End-to-end encrypted file sharing, self-hosted. Files are encrypted on the
+sender's device before upload; the server never sees plaintext data or
+decryption keys. Send from the command line or from a private web page;
+recipients open a link and decrypt in their browser.
+
+| Upload page (private) | Download page (what recipients see) |
+|---|---|
+| <img src="docs/images/upload-phone.webp" width="280" alt="spacetaxi upload page on a phone: a drop zone, expiry 1h/24h/7d, one-time switch, max downloads, password, and a Send button"> | <img src="docs/images/download-phone.webp" width="280" alt="spacetaxi download page on a phone asking for the password of IMG_3725.jpeg, with an Unlock button"> |
+
+<img src="docs/images/download-desktop.webp" alt="spacetaxi download page on a computer: the file name, its size and a large green Download button">
 
 ## Features
 
@@ -17,8 +26,12 @@ End-to-end encrypted file sharing. Files are encrypted client-side before upload
 - **Password protection**: Optional Argon2id-derived encryption for additional security
 - **Expiring links**: Configurable expiration time and download limits
 - **One-time downloads**: Option to delete file after first download
-- **Large file support**: Chunked, resumable uploads for files over 50MB (up to 5GB)
+- **Large file support**: Chunked uploads for files over 50MB (up to 5GB)
 - **Browser decryption**: Recipients decrypt files directly in browser, no CLI needed
+- **Web upload page**: A private page (behind Cloudflare Access) to send a file from any device, with the same options as the CLI and a Cancel button
+- **Private uploads**: Uploads live on a separate admin port, accepted only with an upload token or a verified Cloudflare Access login
+- **Link-preview safe**: A download counts only when the file is fetched, so mail and chat previews don't use up one-time links
+- **Tamper checks**: The browser detects reordered or truncated files
 
 ## Installation
 
